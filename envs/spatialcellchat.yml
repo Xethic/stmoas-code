@@ -1,0 +1,47 @@
+channels:
+ - bioconda
+ - conda-forge
+ - ccb-sb
+
+dependencies:
+ # Base environments & package support
+ - python=3.13
+ - numpy=2.5.4
+ - umap-learn=0.5.12
+ - r-base=4.3.3
+ - r-reticulate=1.43.0
+ - r-devtools=2.4.5
+ - r-remotes=2.4.2.1
+ - r-stringi=1.8.7 # Required to fix dynamic LD error when installing or loading packages in R
+ # Data formats
+ - r-hdf5r=1.3.8 # Required for reading spatial data sets and disk data conversion
+ - r-anndata=0.7.5.4
+ # Plotting & visualization
+ - r-colorspace=2.1_0
+ - r-pals=1.8
+ # Data handling
+ - r-data.table=1.14.8
+ - r-openxlsx=4.2.5
+ - r-pbapply=1.7_4
+ ## Seurat
+ - r-seurat=4.4.0
+ - r-seuratobject=4.1.4
+ - r-sctransform=0.4.2
+ - bioconductor-glmgampoi=1.14.0
+ - bioconductor-complexheatmap=2.18.0
+#- r-Matrix=1.5_3 # Min version required to fix crash in seurat when accessing data slots in assays. See also: https://github.com/satijalab/seurat/issues/6746
+ ## QC
+ ## Other, mostly needed as installation dependency for other packages
+ # Required for SpatialCellChat:
+ - cmake=4.3.4
+ - r-sf=1.0_20
+ - bioconductor-biocneighbors=1.20.0
+ - r-ggpubr=0.6.1
+ - r-svglite=2.2.1
+ - r-progress=1.2.3
+ - r-spdep=1.4_2
+ - r-rcppml=0.3.7.1
+ #- libudunits2=2.2.28
+ # Data conversion
+ ## Other pip packages
+ #- pip:

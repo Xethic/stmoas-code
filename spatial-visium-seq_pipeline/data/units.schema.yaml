@@ -1,0 +1,45 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+description: an entry in the sample sheet
+properties:
+  Sample:
+    type: string
+    description: sample name/identifier (will replace FASTQ prefix)
+  tissue:
+    type: string
+    description: name of the tissue
+  fq1:
+    type: string
+    description: path to the first FASTQ file (R1)
+  fq2:
+    type: string
+    description: path to the second FASTQ file (R2)
+  image:
+    type: string
+    description: path to the brightfield microscopy image of the Visium capture area of the sample
+  slide:
+    type: string
+    description: path to the brightfield microscopy image of the Visium capture area of the sample
+  area:
+    type: string
+    description: path to the brightfield microscopy image of the Visium capture area of the sample
+  alignment:
+    type: string
+    description: manual spot selection JSON output from Loupe Browser
+  outlier:
+    type: boolean
+    description: if flagged as outlier, don't put into the integrated object
+  rotation:
+    type: integer
+    description: rotate the image in the Seurat object (0, 90, 180, 270 degrees)
+  flip:
+    type: string
+    description: horizontal flip/mirroring of the samples in the Seurat object (Hf, Vf)
+
+
+required:
+  - Sample
+  - fq1
+  - fq2
+  - image
+  - slide
+  - area

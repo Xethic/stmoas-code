@@ -1,0 +1,11 @@
+name: metric-plotting
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - r-base=4.3
+  - r-tidyverse=2.0.0
+  - r-ggpubr=0.6.0
+  - r-ggally=2.2.0
+  - r-ggrepel=0.9.3
+  - r-pals=1.8

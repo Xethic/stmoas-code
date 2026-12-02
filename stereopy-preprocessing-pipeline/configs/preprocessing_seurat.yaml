@@ -1,0 +1,52 @@
+# Default paremeters for all samples, used as fallback, if not overwritten
+# Order of parameter usage: samples > tissue > default
+# TODO: Fill in parameters
+default:
+  prefix_mito: "^mt-"
+  spot_annotation_dir: "Annotations"
+  normalization: {}
+  filtering: {}
+  highly_variable_genes: {}
+  pca: {}
+  neighbors: {}
+  umap: {}
+  leiden: {}
+  markers: []
+# Tissue specific parameters:
+tissue:
+  - name: Brain
+    bin_sizes:
+    - bin_size: 200
+      parameters:
+        filtering:
+          max_percent_mt: 35
+          min_umi: 500
+          max_umi: 100000
+          min_features: 300
+          max_features: 10000
+          min_complexity: 0.75
+
+    - bin_size: 20
+      parameters:
+        filtering:
+          max_percent_mt: 100
+          min_umi: 0
+          max_umi: 70000
+          min_features: 0
+          max_features: 10000
+          min_complexity: 0
+
+    - bin_size: cell_bins
+      parameters:
+        filtering:
+          max_percent_mt: 35
+          min_umi: 100
+          max_umi: 10000
+          min_features: 100
+          max_features: 3000
+          min_complexity: 0.75
+
+# Sample specific parameters, have to match the name in the sample sheet
+sample: []
+  #- name: SAMPLE_NAME:
+  #...

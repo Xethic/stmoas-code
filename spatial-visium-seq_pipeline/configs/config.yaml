@@ -1,0 +1,10 @@
+project_name: Visium spatial project
+results_dir: results
+units: data/units.csv
+metadata: data/metadata.csv
+spaceranger_bin: spaceranger-2.1.0/spaceranger ## Adjust this path to your specific system installation of spaceranger
+spaceranger_ref: refdata-gex-mm10-2020-A ## Adjust this path to a valid spaceranger reference
+spaceranger_r1_length: 28
+spaceranger_r2_length: 90
+file_descriptor_limit: 16384
+group_name: Age ## Adjust this to your primary sample grouping used in the metadata sheet

@@ -1,0 +1,15 @@
+name: convert-gef2rds
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - r-base=4.3
+  - r-tidyverse=2.0.0
+  - r-rjson=0.2.21
+  - r-argparser=0.7.1
+  - bioconductor-rhdf5=2.46.1
+  - r-seurat=4.4.0
+  - r-seuratobject=4.1.4
+  - r-remotes=2.4.2.1
+  - pwwang::r-seuratdisk=0.0.9020  # The 2 years old conda-forge package creates dep conflict

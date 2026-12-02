@@ -1,0 +1,22 @@
+channels:
+  - conda-forge
+  - defaults
+
+
+dependencies:
+ # Base environments & package support
+ # When I used the r-harmony=0.1 package with r-base=4.2, Harmony threw an error (incompatible matrices)
+ # TODO: Check if this works (r-harmony updated for 4.3 2 months ago under the same version number)
+ - r-base
+ - r-tidyverse
+ - r-patchwork
+ ## Seurat
+ - r-seurat=4.4.0
+
+
+ # Harmony integration
+ #- r-harmony=0.1
+ # Issues with pow(), here they say they recently fixed that?: https://github.com/immunogenomics/harmony/issues/171
+
+
+

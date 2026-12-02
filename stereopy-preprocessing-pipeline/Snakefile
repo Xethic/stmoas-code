@@ -1,0 +1,264 @@
+from os import linesep
+from os.path import dirname, basename, exists, join
+from glob import glob
+from snakemake.utils import validate
+from pathlib import Path
+
+import re
+import numpy as np
+import pandas as pd
+
+#### parse configuration file
+#### if a .local version of the file (not version-controlled is present, use that one first)
+if exists("configs/config.local.yaml"):
+    configfile: "configs/config.local.yaml"
+elif exists("configs/config.yaml"):
+    configfile: "configs/config.yaml"
+
+#### load sample location information
+samples = pd.read_csv(config["units"], sep=",", comment="#").set_index(
+    "Sample", drop=False
+)
+
+metadata = pd.read_csv(config["metadata"], sep=",", comment="#").set_index(
+    "Sample", drop=False
+)
+#### define expected output files
+rule all:
+    input:
+        #join(config["results_dir"], "reports", "aggregated_metrics_summary.csv"),
+        #join(config["results_dir"], "reports", "plots"),
+        expand(join(config["results_dir"], "converted", "h5ad", "{type}", "{sample}.h5ad"), sample=samples.index, type=["bin50"]),
+        expand(join(config["results_dir"], "converted", "rds", "{type}", "{sample}.rds"), sample=samples.index, type=["bin50"]),
+        expand(join(config["results_dir"], "preprocessed", "rds", "{type}", "{sample}.rds"), sample=samples.index, type=["bin50"]),
+        expand(join(config["results_dir"], "integrated_seurat", "integrated_objects", "{type}", "{tissue}.rds"), type=["bin50"], tissue=["GC", "FC"]),
+        expand(join(config["results_dir"], "integrated_seurat", "stats", "{type}", "{tissue}"), type=["bin50"], tissue=["GC", "FC"])
+
+##### get the first entry of a column in case there are multiple lanes for one sample
+def _get_pandas_first(sample, column):
+    result = samples.loc[sample, column]
+    if not result:
+        return None
+    # if only a single value/row is provided, in case an entire column is empty values are nan (non None)
+    if isinstance(result, str) or isinstance(result, np.int64) or isinstance(result, bool) or pd.isnull(result):
+        return result
+    # take the first: identical in the case of multiple lanes
+    return result.iloc[0]
+
+def get_sample_raw(wildcards):
+    # Wildcards: sample + type
+    if wildcards.type == "cellbin":
+        colname = "GEF_cellbin"
+    else:
+        colname = "GEF_bin"
+    return samples.loc[wildcards.sample, colname]
+
+##### get a dict of metadata fields for the sample
+def get_sample_metadata(wildcards):
+    # Replace nans by None (for snakemake -> R transfer)
+    return metadata.loc[[wildcards.sample]].replace({np.nan: None}).to_dict('records')[0]
+
+def get_samples_raw(wildcards):
+    # Wildcards: sample + type + bregma 
+    colname = "GEF_cellbin" if wildcards.type == "cellbin" else "GEF_bin"
+
+    if not "tissue" in wildcards:
+        return samples.loc[~samples["Outlier"]][colname].tolist()
+    else:
+        return samples.loc[~samples["Outlier"] & (samples["Tissue"].str.lower() == wildcards.tissue.lower())][colname].tolist()
+
+def get_samples_preprocessed(wildcards):
+    tissue_samples = samples.loc[~samples["Outlier"] & (samples["Tissue"].eq(wildcards.tissue))].index
+    return [
+        join(
+            config["results_dir"],
+            "preprocessed",
+            "rds",
+            "{type}",
+            f"{sample}.rds"
+        )
+        for sample in tissue_samples
+    ]
+
+def get_samples_stats(wildcards):
+    return samples.loc[~samples["Outlier"]]['Stats'].to_list()
+
+def get_sample_names(wildcards):
+    return samples.loc[~samples["Outlier"]].index
+
+def get_tissue(wildcards):
+    return _get_pandas_first(wildcards.sample, "Tissue")
+
+
+
+##### get the relevant JSON fields and create an aggregated CSV table
+rule aggregate_saw_stats:
+    input:
+        stats_samples=get_samples_stats
+    output:
+        stats_file=join(
+            config["results_dir"], "reports", "aggregated_metrics_summary.csv"
+        ),
+    params:
+        sample_names=get_sample_names
+    conda:
+        "envs/metric-plotting.yaml"
+    script:
+        "scripts/aggregate_saw_stats.R"
+
+
+##### plot the aggregated SAW statistics
+rule plot_aggregated_spaceranger_stats:
+    input:
+        stats_file=join(
+            config["results_dir"], "reports", "aggregated_metrics_summary.csv"
+        ),
+    output:
+        stats_plots=directory(join(config["results_dir"], "reports", "plots")),
+    params:
+        outliers=samples.loc[samples["Outlier"]].index
+    conda:
+        "envs/metric-plotting.yaml"
+    script:
+        "scripts/plot_aggregated_metrics.R"
+
+##### Preprocessing of individual samples: QC, filtering, DR, Clustering
+rule preprocessing_stereopy:
+    input:
+        spatial_sample=get_sample_raw # based on sample and type (bin, cellbin)
+    output:
+        preprocessed_scanpy=join(
+            config["results_dir"], "preprocessed", "{type}", "{sample}.h5ad"
+        ),
+        preprocessing_plots=directory(
+            join(config["results_dir"], "preprocessed", "plots", "{type}", "{sample}")
+        ),
+    params:
+        bin_size=lambda wildcards: "cell_bins" if wildcards.type == "cellbin" else int(wildcards.type.replace("bin", ""))
+    conda:
+        "envs/stereopy-preprocessing.yaml"
+    script:
+        "scripts/preprocessing_stereopy.py"
+
+##### Integration
+rule integration_stereopy:
+    input:
+        spatial_samples=get_samples_raw,
+        sample_csv=config["units"]
+    output:
+        integrated_stereopy=join(config["results_dir"], "integrated", "{type}", "{tissue}.h5ms"),
+        integrated_plots=directory(
+            join(config["results_dir"], "integrated", "plots", "{type}", "{tissue}")
+        )
+    params:
+        bin_size=lambda wildcards: "cell_bins" if wildcards.type == "cellbin" else int(wildcards.type.replace("bin", ""))
+    conda:
+        "envs/stereopy-preprocessing.yaml"
+    script:
+        "scripts/integration_stereopy.py"
+
+# Loads .tif files in Stereopy and converts them to a h5ad object
+rule convert_stereo_to_h5ad:
+    input:
+        spatial_sample=get_sample_raw
+    output:
+        h5ad_output=join(config["results_dir"], "converted", "h5ad", "{type}", "{sample}.h5ad")
+    conda:
+        "envs/stereopy-preprocessing.yaml"
+    params:
+        bin_size=lambda wildcards: "cell_bins" if wildcards.type == "cellbin" else int(wildcards.type.replace("bin", ""))
+    script:
+        "scripts/stereo2h5ad.py"
+
+# Loads h5ad object and converts to seurat, this rule should not be run for multiple bin_sizes together as objects are stored in the root directory and may be overwritten (TODO: fix)
+rule convert_h5ad_to_rds:
+    input:
+        join(config["results_dir"], "converted", "h5ad", "{type}", "{sample}.h5ad"),
+    output:
+        join(config["results_dir"], "converted", "rds", "{type}", "{sample}.rds")
+    threads: 1
+    conda:
+        "envs/convert-gef2rds.yaml"
+    shell:
+        "Rscript scripts/h5ad2rds.R --infile {input} --outfile {output}"
+
+rule install_glmGamPoi:
+    output:
+        harmony_installed=".glmGamPoi.tmp",
+    conda:
+        "envs/seurat.yaml"
+    threads: 1
+    script:
+        "scripts/install_harmony.R"
+
+rule seurat_preprocessing:
+    input:
+        #flag=".glmGamPoi.tmp",
+        spatial_sample=join(config["results_dir"], "converted", "rds", "{type}", "{sample}.rds")
+    output:
+        preprocessed_seurat=join(config["results_dir"], "preprocessed", "rds", "{type}", "{sample}.rds"),
+        preprocessing_plots=directory(
+            join(config["results_dir"], "preprocessed", "plots", "{type}", "{sample}")
+        ),    
+    conda:
+        "envs/seurat.yaml"
+    params:
+        config="configs/preprocessing_seurat.local.yaml"
+        if exists("configs/preprocessing_seurat.local.yaml")
+        else "configs/preprocessing_seurat.yaml", 
+        bin_size=lambda wildcards: "cell_bins" if wildcards.type == "cellbin" else int(wildcards.type.replace("bin", "")),
+        sample=lambda wildcards: wildcards.sample,
+        metadata=get_sample_metadata, # TODO: add function
+        project_name=lambda wildcards: config["project_name"],
+        tissue=get_tissue,
+        group_name=config.get("group_name", None)
+    script:
+        "scripts/preprocessing_seurat.R"
+
+
+rule install_harmony:
+    output:
+        harmony_installed=".harmony.tmp",
+    conda:
+        "envs/seurat.yaml"
+    threads: 1
+    script:
+        "scripts/install_harmony.R"
+
+
+##### integration of spatial data
+rule integration_seurat:
+    input:
+        # Get tissue label from the units.csv sample sheet (use preprocessed data)
+        flag=".harmony.tmp",
+        spatial_samples=get_samples_preprocessed
+    output:
+        integrated_seurat=join(config["results_dir"], "integrated_seurat", "integrated_objects", "{type}", "{tissue}.rds"),
+        integrated_plots=directory(
+            join(config["results_dir"], "integrated_seurat", "plots", "{type}", "integrated", "{tissue}")
+        ),
+    params:
+        config="configs/integration_seurat.local.yaml"
+        if exists("configs/integration_seurat.local.yaml")
+        else "configs/integration_seurat.yaml",
+        bin_size=lambda wildcards: "cell_bins" if wildcards.type == "cellbin" else int(wildcards.type.replace("bin", "")),
+        group_name=config.get("group_name", None)
+    conda:
+        "envs/seurat.yaml"
+    script:
+        "scripts/integration_seurat.R"
+
+
+rule plot_tissue_stats:
+    input:
+        seurat_integrated=join(config["results_dir"], "integrated_seurat", "integrated_objects", "{type}", "{tissue}.rds"),
+    output:
+        plots_out=directory(
+            join(config["results_dir"], "integrated_seurat", "stats", "{type}", "{tissue}")
+            )
+    conda:
+        "envs/seurat.yaml"
+    script:
+        "scripts/plot_tissue_stats.R"
+
+

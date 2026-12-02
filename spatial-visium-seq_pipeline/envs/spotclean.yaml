@@ -1,0 +1,12 @@
+name: spotclean
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.3.1
+  - r-seurat=4.4.0
+  - r-seuratobject=4.1.4
+  - bioconductor-spotclean=1.2.0
+  - bioconductor-spatialexperiment=1.10.0
+  - bioconductor-summarizedexperiment=1.30.2
+  - r-tidyverse=2.0.0

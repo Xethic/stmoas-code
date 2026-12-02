@@ -1,0 +1,588 @@
+from os import linesep
+from os.path import dirname, basename, exists, join
+from glob import glob
+from snakemake.utils import validate
+from pathlib import Path
+
+import re
+import numpy as np
+import pandas as pd
+
+#### parse configuration file
+#### if a .local version of the file (not version-controlled is present, use that one first)
+if exists("configs/config.local.yaml"):
+    configfile: "configs/config.local.yaml"
+    validate(config, "configs/config.schema.yaml")
+elif exists("configs/config.yaml"):
+    configfile: "configs/config.yaml"
+    validate(config, "configs/config.schema.yaml")
+
+#### load sample location information
+samples = pd.read_csv(config["units"], sep=",", comment="#").set_index(
+    "Sample", drop=False
+)
+validate(samples, "data/units.schema.yaml")
+metadata = pd.read_csv(config["metadata"], sep=",", comment="#").set_index(
+    "Sample", drop=False
+)
+validate(metadata, "data/metadata.schema.yaml")
+# TODO: Check that missing samples are handled
+tissues = samples["tissue"].unique()
+
+report: "report/workflow.rst"
+
+#### define expected output files
+rule all:
+    input:
+        # Spaceranger output (create count matrix)
+        # Add Spotclean output
+        expand(
+            join(config["results_dir"], "samples", "{sample}", "{matrix}"),
+            sample=samples.index.unique(),
+            matrix=(
+                "raw_feature_bc_matrix.h5",
+                "filtered_feature_bc_matrix.h5",
+                "decontaminated_feature_bc_matrix.h5",
+                # Calculate SpotClean results but don't use them yet (check for differences
+                # in DEGs)
+            ),
+        ),
+        # Spaceranger output report
+        expand(
+            join(config["results_dir"], "reports", "{sample}_web_summary.html"),
+            sample=samples.index.unique(),
+        ),
+        # Preprocessing: Scanpy
+        # expand(
+        #     join(config["results_dir"], "preprocessed", "{sample}.h5ad"),
+        #     sample=samples.index
+        # ),
+        # For now, preprocess Spaceranger filtered results only as Seurat objects
+        expand(
+            join(config["results_dir"], "preprocessed", "{matrix_type}", "{sample}.rds"),
+            sample=samples.index.unique(),
+            matrix_type=['filtered']
+        ),
+        # Do the integration with Seurat (either scTransform or Harmony)
+        expand(
+            join(config["results_dir"], "integrated_seurat", "{matrix_type}", "{tissue}.Rds"),
+            tissue=[*tissues, "All"], #"Brains"
+            matrix_type=['filtered'],#, 'decontaminated']
+        ),
+        # Aggregation of results from the Spaceranger output (+ plots)
+        join(config["results_dir"], "reports", "aggregated_metrics_summary.csv"),
+        join(config["results_dir"], "reports", "plots"),
+        # Integration/tissue based plots
+        expand(
+            join(config["results_dir"], "integrated_seurat", "{matrix_type}", "stats", "{tissue}"),
+            matrix_type=['filtered'],#, 'decontaminated']
+            tissue=[*tissues,] #"Brains", "All"
+        ),
+        join(config["results_dir"], "stats"),
+        # More metrics on the outputs (e.g. SpotClean decontamination)
+        join(
+            config["results_dir"],
+            "reports",
+            "decontamination",
+            "aggregated_spotclean_metrics.csv",
+        ),
+        # Create basic Seurat object loading (load all samples into a list + metadata helpers)
+        join(config["results_dir"], "preprocessed", "load_seurat.R"),
+        # Spatially variable genes
+        expand(
+            join(config["results_dir"], "svg", "{sample}", "{matrix_type}"),
+            sample=samples.index.unique(),
+            matrix_type=['filtered']
+        )
+
+
+#### gather directories of fastq files for all samples
+#### can be multiple directories (multiple lanes for the same sample)
+def get_fastq_dirs(wildcards, input):
+    return ",".join(set(dirname(i) for i in input.fq1))
+
+
+#### gather sample prefixes, typically one
+#### check that the sample prefixes correspond to the files we actually expect
+#### can be different from the id (samples.index), which is used as Spaceranger output folder name
+def get_sample_prefix(wildcards, input):
+    dirs = set(dirname(i) for i in input.fq1)
+    # New naming for simpler sample sheets: R1/R2, then ignore prefix
+    if all(map(lambda x: basename(x).startswith("R1"), input.fq1)):
+        return None
+    # part before sample/lane/read ID
+    sample_prefix = set(
+        re.split(r"_S\d+_L\d+_R\d+_.*", basename(i))[0] for i in input.fq1
+    )
+    result = ",".join(sample_prefix)
+
+    derived_files = [
+        e
+        for d in dirs
+        for sp in sample_prefix
+        for e in glob(join(d, f"{sp}*"))
+        if re.search(r"_S\d+_L\d+_R\d+_.*", e)
+    ]
+    # check that the files found by cellranger correspond to the files that we specified in the units.csv
+    assert len(derived_files) == len(input.fq1) * 2, (
+        f"The derived sample prefixes {result} correspond to {len(derived_files)/2} R1/R2 files "
+        f"instead of the specified {len(input.fq1)} files.\nDerived files:\n{linesep.join(derived_files)}"
+    )
+    return result
+
+
+##### get the fastq file(s) for a sample
+def get_fq_files(fq):
+    def _(wildcards):
+        result = samples.loc[wildcards.sample, fq]
+        # multiple directories when using multiple lanes per sample
+        if isinstance(result, str):
+            return [result]
+        else:
+            return result.tolist()
+
+    return _
+
+
+##### get the first entry of a column in case there are multiple lanes for one sample
+def _get_pandas_first(sample, column):
+    result = samples.loc[sample, column]
+    # take the first: identical in the case of multiple lanes
+    if isinstance(result, pd.Series):
+        return result.iloc[0]
+    # if only a single value/row is provided, in case an entire column is empty values are nan (non None)
+    if isinstance(result, str) or isinstance(result, np.int64) or isinstance(result, bool) or pd.isnull(result):
+        return result
+    # Unknown data type, return nothing
+    return None
+
+
+def get_tiff_img(wildcards):
+    return _get_pandas_first(wildcards.sample, "image")
+
+
+def get_slide(wildcards):
+    return _get_pandas_first(wildcards.sample, "slide")
+
+
+def get_area(wildcards):
+    return _get_pandas_first(wildcards.sample, "area")
+
+
+def get_alignment(wildcards):
+    return _get_pandas_first(wildcards.sample, "alignment")
+
+
+def get_tissue(wildcards):
+    return _get_pandas_first(wildcards.sample, "tissue")
+
+
+def get_samples_for_tissue(wildcards, ignore_outliers=True):
+    # Get all samples for a tissue, ignore those that are marked as outlier
+    if wildcards.tissue == "All":
+        tissue_samples = samples.loc[~(ignore_outliers & samples["outlier"])].index.unique()
+    elif wildcards.tissue == "Brains":
+        tissue_samples = samples.loc[~(ignore_outliers & samples["outlier"]) & (samples["tissue"].str.lower().str.startswith("brain"))].index.unique()
+    else:
+        tissue_samples = samples.loc[~(ignore_outliers & samples["outlier"]) & (samples["tissue"].str.lower() == wildcards.tissue.lower())].index.unique()
+    return [
+        join(
+            config["results_dir"],
+            "preprocessed",
+            f"{wildcards.matrix_type}",
+            f"{sample}.rds"
+        )
+        for sample in tissue_samples
+    ]
+
+##### get the sample sheet (with fixing of NAs,...)
+def get_sample_sheet(wildcards, to_dict=True):
+    sample_sheet = samples.replace({np.nan: None}).drop_duplicates(subset='Sample', keep='first', inplace=False, ignore_index=False)
+    if to_dict:
+        return sample_sheet.to_dict('records')
+    else:
+        return sample_sheet
+
+##### get a dict of metadata fields for the sample
+def get_sample_metadata(wildcards):
+    # Replace nans by None (for snakemake -> R transfer)
+    return metadata.loc[[wildcards.sample]].replace({np.nan: None}).to_dict('records')[0]
+
+##### get a dict of metadata fields for the sample
+def get_image_orientation(wildcards, all_samples = False):
+    # Replace nans by None (for snakemake -> R transfer)
+    if all_samples:
+        return [{"rotation": _get_pandas_first(sample, "rotation"),
+            "flip": _get_pandas_first(sample, "flip")} for sample in samples.loc[~samples["outlier"] & (samples["tissue"].str.lower() == wildcards.tissue.lower())].index.unique()]
+
+    return {"rotation": _get_pandas_first(wildcards.sample, "rotation"),
+            "flip": _get_pandas_first(wildcards.sample, "flip")}
+
+
+##### run spaceranger count for each sample
+rule spaceranger_count:
+    input:
+        fq1=get_fq_files("fq1"),
+        fq2=get_fq_files("fq2"),
+        image=get_tiff_img,
+    output:
+        out_dir=directory(join(config["results_dir"], "spaceranger", "{sample}")),
+    params:
+        file_descriptor_limit=config["file_descriptor_limit"],
+        spaceranger=config["spaceranger_bin"],
+        ref=config["spaceranger_ref"],
+        fqdir=get_fastq_dirs,
+        sample=get_sample_prefix,
+        sample_arg=lambda wildcards, input: f"--sample {get_sample_prefix(wildcards, input)}"
+        if get_sample_prefix(wildcards, input) is not None
+        else "",
+        slide=get_slide,
+        area=get_area,
+        alignment_arg=lambda wildcards: f"--loupe-alignment {get_alignment(wildcards)}"
+        if not pd.isnull(get_alignment(wildcards))
+        else "",
+        prefix=lambda wildcards, input, output: dirname(output.out_dir),
+        r1_length=config["spaceranger_r1_length"],
+        r2_length=config["spaceranger_r2_length"],
+    threads: 16
+    resources:
+        mem_gb=128
+    shell:
+        """
+        mkdir -p {params.prefix}
+        cd {params.prefix}
+        ulimit -S -n {params.file_descriptor_limit}
+        {params.spaceranger} count --id={wildcards.sample:q} --transcriptome={params.ref:q}\
+                --fastqs={params.fqdir:q} {params.sample_arg} --localcores={threads}\
+                --localmem={resources.mem_gb}\
+                --r1-length={params.r1_length} --r2-length={params.r2_length}\
+                --image={input.image:q} --slide {params.slide:q} --area {params.area}\
+                --disable-ui {params.alignment_arg}
+        """
+
+
+##### copy over the filtered and raw matrices to another cleaner layout
+##### Now ignore that Scanpy/squidpy have issue with tissue_positions.csv from Spaceranger 2.0
+rule restructure_matrices:
+    input:
+        join(config["results_dir"], "spaceranger", "{sample}"),
+    output:
+        raw_matrix=join(
+            config["results_dir"], "samples", "{sample}", "raw_feature_bc_matrix.h5"
+        ),
+        filtered_matrix=join(
+            config["results_dir"],
+            "samples",
+            "{sample}",
+            "filtered_feature_bc_matrix.h5",
+        ),
+        spatial_dir=directory(
+            join(config["results_dir"], "samples", "{sample}", "spatial")
+        ),
+        cloupe_sample=join(config["results_dir"], "samples", "cloupe", "{sample}.cloupe")
+    shell:
+        """
+        cp -u {input}/outs/raw_feature_bc_matrix.h5 {output.raw_matrix} &&\
+        cp -u {input}/outs/filtered_feature_bc_matrix.h5 {output.filtered_matrix} &&\
+        cp -ru {input}/outs/spatial {output.spatial_dir}
+        cp -u {input}/outs/cloupe.cloupe {output.cloupe_sample}
+        """
+
+
+##### copy over the spaceranger reports to another cleaner layout
+rule collect_spaceranger_reports:
+    input:
+        join(config["results_dir"], "spaceranger", "{sample}"),
+    output:
+        report_file=join(config["results_dir"], "reports", "{sample}_web_summary.html"),
+    shell:
+        """
+        cp {input}/outs/web_summary.html {output.report_file}
+        """
+
+
+##### aggregate the per-sample spaceranger statistics
+rule aggregate_spaceranger_stats:
+    input:
+        expand(
+            join(config["results_dir"], "spaceranger", "{sample}"),
+            sample=samples.index.unique(),
+        ),
+    output:
+        stats_file=join(
+            config["results_dir"], "reports", "aggregated_metrics_summary.csv"
+        ),
+    params:
+        summaries=expand(
+            join(
+                config["results_dir"],
+                "spaceranger",
+                "{sample}",
+                "outs",
+                "metrics_summary.csv",
+            ),
+            sample=samples.index.unique(),
+        ),
+    # Add an extra column Sample (index) in front of the rows (header name + index for each summary report)
+    shell:
+        """
+        head -n1 {params.summaries[0]} | sed 's/Sample ID/Sample/' - > {output.stats_file} &&\
+        cat {params.summaries} | sed -n 'n;p' | paste -d"," - >> {output.stats_file}
+        """
+
+
+##### plot the aggregated spaceranger statistics
+rule plot_aggregated_spaceranger_stats:
+    input:
+        stats_file=join(
+            config["results_dir"], "reports", "aggregated_metrics_summary.csv"
+        ),
+    output:
+        stats_plots=directory(join(config["results_dir"], "reports", "plots")),
+    params:
+        outliers=samples.loc[samples["outlier"]].index.unique(),
+        metadata=config["metadata"],
+    conda:
+        "envs/metric-plotting.yaml"
+    script:
+        "scripts/plot_aggregated_metrics.R"
+
+
+##### adapt counts for spot swapping effects (spotclean)
+rule spotclean_decontamination:
+    input:
+        # Does not use the H5 format, so take them out of the spaceranger outs folders
+        sample_path=join(config["results_dir"], "spaceranger", "{sample}")
+    output:
+        decontaminated_matrix=join(
+            config["results_dir"],
+            "samples",
+            "{sample}",
+            "decontaminated_feature_bc_matrix.h5",
+        ),
+        decontamination_stats=directory(
+            join(config["results_dir"], "reports", "decontamination", "{sample}")
+        ),
+        decontamination_metrics=join(
+            config["results_dir"],
+            "reports",
+            "decontamination",
+            "{sample}",
+            "Spotclean_metrics.csv",
+        )
+    params:
+        matrix_path=lambda wildcards, input: join(
+            input.sample_path, "outs", "raw_feature_bc_matrix"
+        ),
+        spatial_path=lambda wildcards, input: join(input.sample_path, "outs", "spatial"),
+    conda:
+        "envs/spotclean.yaml"
+    script:
+        "scripts/spotclean_decontamination.R"
+
+
+##### aggregate the per-sample decontamination Spotclean statistics
+rule aggregate_spotclean_stats:
+    input:
+        summaries=expand(
+            join(
+                config["results_dir"],
+                "reports",
+                "decontamination",
+                "{sample}",
+                "Spotclean_metrics.csv",
+            ),
+            sample=samples.index.unique(),
+        ),
+    output:
+        stats_file=join(
+            config["results_dir"],
+            "reports",
+            "decontamination",
+            "aggregated_spotclean_metrics.csv",
+        ),
+    params:
+        sample_indices=",".join(expand("{sample}", sample=samples.index.unique())),
+    # Add an extra column Sample (index) in front of the rows (header name + index for each summary report)
+    shell:
+        """
+        sed "1q;d" {input.summaries[0]} | paste -d"," <(echo Sample) - > {output.stats_file} &&\
+        cat {input.summaries} | sed -n 'n;p' | paste -d"," <(echo {params.sample_indices} | sed 's/,/\\n/g') - >> {output.stats_file}
+        """
+
+
+##### preprocessing of individual samples: QC, filtering, DR, Clustering
+rule preprocessing:
+    input:
+        spatial_sample=join(
+            config["results_dir"],
+            "samples",
+            "{sample}",
+            "filtered_feature_bc_matrix.h5",
+        ),
+    output:
+        preprocessed_anndata=join(
+            config["results_dir"], "preprocessed", "{sample}.h5ad"
+        ),
+        preprocessing_plots=directory(
+            join(config["results_dir"], "preprocessed", "plots", "{sample}")
+        ),
+    params:
+        config="configs/preprocessing.local.yaml"
+        if exists("configs/preprocessing.local.yaml")
+        else "configs/preprocessing.yaml",
+        sample=lambda wildcards: wildcards.sample,
+        tissue=get_tissue,
+        metadata=get_sample_metadata
+    conda:
+        "envs/squidpy_preprocessing.yaml"
+    script:
+        "scripts/preprocessing.py"
+
+
+##### create Seurat RDS objects with basic preprocessing
+rule preprocessing_seurat:
+    input:
+        spatial_sample=join(
+            config["results_dir"],
+            "samples",
+            "{sample}",
+            "{matrix_type}_feature_bc_matrix.h5",
+        ),
+    output:
+        preprocessed_seurat=join(
+            config["results_dir"], "preprocessed", "{matrix_type}", "{sample}.rds"
+        ),
+        preprocessing_plots=directory(
+            join(config["results_dir"], "preprocessed", "plots", "{matrix_type}", "{sample}_seurat")
+        ),
+        # TODO: Add cleaned/QC thresholded samples to outputs (also in integrated, or make the rule perform twice)
+    params:
+        config="configs/preprocessing_seurat.local.yaml"
+        if exists("configs/preprocessing_seurat.local.yaml")
+        else "configs/preprocessing_seurat.yaml",
+        sample=lambda wildcards: wildcards.sample,
+        tissue=get_tissue,
+        metadata=get_sample_metadata,
+        image_orientation=get_image_orientation,
+        project_name=lambda wildcards: config["project_name"],
+        group_name=config.get("group_name", None)
+    conda:
+        "envs/seurat_integration.yaml"
+    script:
+        "scripts/preprocessing_seurat.R"
+
+
+rule install_harmony:
+    output:
+        harmony_installed=".harmony.tmp",
+    conda:
+        "envs/seurat_integration.yaml"
+    threads: 1
+    script:
+        "scripts/install_harmony.R"
+
+
+##### integration of single cell data
+rule integration_seurat:
+    input:
+        # Get tissue label from the units.csv sample sheet (use preprocessed data)
+        flag=".harmony.tmp",
+        spatial_samples=get_samples_for_tissue
+    output:
+        integrated_seurat=join(config["results_dir"], "integrated_seurat", "{matrix_type}", "{tissue}.Rds"),
+        integrated_plots=directory(
+            join(config["results_dir"], "integrated_seurat", "plots", "{matrix_type}", "{tissue}")
+        ),
+    params:
+        config="configs/preprocessing_seurat.local.yaml"
+        if exists("configs/preprocessing_seurat.local.yaml")
+        else "configs/preprocessing_seurat.yaml",
+        image_orientation=lambda wildcards: dict(zip([Path(sample).stem for sample in get_samples_for_tissue(wildcards)],
+            get_image_orientation(wildcards, all_samples=True))),
+        group_name=config.get("group_name", None)
+    conda:
+        "envs/seurat_integration.yaml"
+    script:
+        "scripts/integration_seurat.R"
+
+##### plot the aggregated spaceranger statistics
+rule plot_tissue_stats:
+    input:
+        seurat_integrated=join(config["results_dir"], "integrated_seurat", "{matrix_type}", "{tissue}.Rds"),
+    output:
+        plots_out=directory(join(config["results_dir"], "integrated_seurat", "{matrix_type}", "stats", "{tissue}")),
+    conda:
+        "envs/seurat_integration.yaml"
+    params:
+        group_name=config.get("group_name", None)
+    script:
+        "scripts/plot_tissue_stats.R"
+
+##### Generate stats across the whole cohort
+rule generate_cohort_stats:
+    input:
+        # Contains all samples (minus outliers) and columns that mark if spots would be filtered out
+        integrated=join(config["results_dir"], "integrated_seurat", "filtered", "All.Rds")
+    output:
+        stats_out=directory(join(config["results_dir"], "stats")),
+    conda:
+        "envs/seurat_integration.yaml"
+    params:
+        group_name=config.get("group_name", None),
+        sample_sheet=get_sample_sheet
+    script:
+        "scripts/generate_cohort_stats.R"
+
+
+##### Export a script to load all the Seurat objects into a list based
+##### on the sample sheet
+##### TODO: Currently not very useful, improve it
+##### (using an R template file) + first steps
+rule aggregate_seurat:
+    input:
+        seurat_samples=expand(
+            join(config["results_dir"], "preprocessed", "filtered", "{sample}.rds"),
+            sample=samples.index.unique(),
+        ),
+    output:
+        loading_script=join(config["results_dir"], "preprocessed", "load_seurat.R")
+    params:
+        samples=samples.index.unique().tolist(),
+        tissues=lambda wildcards: get_sample_sheet(wildcards, to_dict=False)["tissue"].tolist()
+    conda:
+        "envs/seurat_integration.yaml" # Could also be a simpler python env
+    script:
+        "scripts/generate_R_loading_script.py"
+
+rule install_spark:
+    output:
+        spark_installed=".spark.tmp",
+    conda:
+        "envs/svg_sparkx.yaml"
+    threads: 1
+    script:
+        "scripts/install_spark.R"
+
+rule svg_spark:
+    input:
+        spark_installed=".spark.tmp",
+        spatial_sample=join(
+            config["results_dir"],
+            "preprocessed",
+            "{matrix_type}",
+            "{sample}.rds",
+        ),
+    output:
+        svg_path=directory(
+            join(
+                config["results_dir"],
+                "svg",
+                "{sample}",
+                "{matrix_type}"
+            )
+        )
+    conda:
+        "envs/svg_sparkx.yaml"
+    script:
+        "scripts/spatially_variable_genes.R"

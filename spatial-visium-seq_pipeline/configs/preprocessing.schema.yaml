@@ -1,0 +1,58 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+description: a YAML file with the configration of preprocessing parameters (default, per sample)
+properties:
+  default:
+    type: Properties
+    description: default parameters are used, if no config for the current tissue or sample is provided
+  tissue:
+    type: array
+    items:
+      type: object
+      properties:
+        name:
+          type: str
+        parameters:
+          type: Properties
+    description: tissue specific parameters that overwrite default, if sample specific parameters are not provided
+  sample:
+    type: array
+    items:
+      type: object
+      properties:
+        name:
+          type: str
+        parameters:
+          type: Properties
+    description: most specific sample parameters, name has to match the one in the sample sheet
+
+required:
+  - default
+  - tissue
+  - sample
+
+definitions:
+  Properties:
+    type: object
+    properties:
+      prefix_mito:
+        type: string
+        default: "^mt-"
+      spot_annotation_dir:
+        type: string
+        default: ""
+      normalization:
+        type: object
+      filtering:
+        type: object
+      highly_variable_genes:
+        type: object
+      pca:
+        type: object
+      neighbors:
+        type: object
+      umap:
+        type: object
+      leiden:
+        type: object
+      markers:
+        type: list

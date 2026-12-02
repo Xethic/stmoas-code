@@ -1,0 +1,15 @@
+name: squidpy
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python=3.10
+  - scanpy=1.9.1
+  # Needed when installing squidpy via pip
+  - igraph=0.10.2
+  - leidenalg=0.9.0
+  - pip=22.3
+  - llvmlite=0.38.1
+  - pip:
+    - squidpy==1.2.3 # not available on conda yet, fixes Spaceranger 2.0 breaking change

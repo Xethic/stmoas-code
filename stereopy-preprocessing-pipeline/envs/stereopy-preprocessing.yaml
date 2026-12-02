@@ -1,0 +1,11 @@
+name: stereopy-preprocessing
+channels:
+ - bioconda
+ - stereopy
+ - fastai
+ - conda-forge
+dependencies:
+  # Strict requirements on Python 3.8
+ - python=3.8
+ - stereopy::stereopy=1.1.0
+ - fastai

@@ -1,0 +1,94 @@
+# Default paremeters for all samples, used as fallback, if not overwritten
+# Order of parameter usage: samples > tissue > default
+# TODO: Fill in parameters
+default:
+  prefix_mito: "^mt-"
+  spot_annotation_dir: "Annotations"
+  normalization: {}
+  filtering: {}
+  highly_variable_genes: {}
+  pca: {}
+  neighbors: {}
+  umap: {}
+  leiden: {}
+  markers: []
+# Tissue specific parameters:
+tissue:
+  - name: Brain
+    parameters:
+      filtering:
+      # Some brain regions have low UMI counts, don't throw them away
+        max_percent_mt: 35
+        min_umi: 500
+        max_umi: 70000
+        min_features: 300
+        max_features: 10000
+        min_complexity: 0.75
+  - name: Bulb
+    parameters:
+      filtering:
+      # Some brain regions have low UMI counts, don't throw them away
+        max_percent_mt: 35
+        min_umi: 500
+        max_umi: 70000
+        min_features: 300
+        max_features: 10000
+        min_complexity: 0.75
+  - name: Heart
+    parameters:
+      filtering:
+        max_percent_mt: 60
+        min_umi: 1000
+        max_umi: 25000
+        min_features: 300
+        max_features: 5000
+        min_complexity: 0.75
+  - name: Kidney
+    parameters:
+      filtering:
+        max_percent_mt: 30
+        min_umi: 1000
+        max_umi: 50000
+        min_features: 300
+        max_features: 8000
+        min_complexity: 0.75
+  - name: Liver
+    parameters:
+      filtering:
+        max_percent_mt: 15
+        min_umi: 1000
+        max_umi: 40000
+        min_features: 500
+        max_features: 8000
+        min_complexity: 0.75
+  - name: Lung
+    parameters:
+      filtering:
+        max_percent_mt: 10
+        min_umi: 1000
+        max_umi: 30000
+        min_features: 300
+        max_features: 8000
+        min_complexity: 0.75
+  - name: Spleen
+    parameters:
+      filtering:
+        max_percent_mt: 10
+        min_umi: 500
+        max_umi: 35000
+        min_features: 300
+        max_features: 8000
+        min_complexity: 0.75
+  - name: SubcFat
+    parameters:
+      filtering:
+        max_percent_mt: 100
+        min_umi: 300
+        max_umi: 20000
+        min_features: 300
+        max_features: "Inf"
+        min_complexity: 0.5
+# Sample specific parameters, have to match the name in the sample sheet
+sample: []
+  #- name: SAMPLE_NAME:
+  #...

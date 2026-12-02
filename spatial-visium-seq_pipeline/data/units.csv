@@ -1,0 +1,6 @@
+# Put your samples in this file below the header, one per line
+# fq1, fq2 are the paths to both FASTQ files from one sample and lane
+# image has to be a brightfield TIFF file following
+#  these specifications: https://support.10xgenomics.com/spatial-gene-expression/software/pipelines/latest/using/image-recommendations
+# You may use a sample name multiple times to merge lanes / technical replicates.
+Sample,tissue,fq1,fq2,image,slide,area,alignment,outlier,rotation,flip

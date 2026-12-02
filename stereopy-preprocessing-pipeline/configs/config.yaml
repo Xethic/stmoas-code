@@ -1,0 +1,5 @@
+project_name: Aging spatial project
+results_dir: results
+units: data/units.local.csv
+metadata: data/metadata.local.csv
+group_name: Age

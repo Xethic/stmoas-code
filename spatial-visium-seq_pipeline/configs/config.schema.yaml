@@ -1,0 +1,44 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+description: a YAML file with the configration of the spatial pipeline
+properties:
+  project_name:
+    type: string
+    description: The name of the project
+    default: Spatial project
+  results_dir:
+    type: string
+    description: output path for the spaceranger results
+  units:
+    type: string
+    description: path to the sample sheet (csv with sample names, fastq and image locations)
+  metadata:
+    type: string
+    description: path to the sample metadata (csv with sample names + additional metadata)
+  spaceranger_bin:
+    type: string
+    description: path to the spaceranger executable
+  spaceranger_ref:
+    type: string
+    description: path to the (custom) spaceranger reference package (read alignment and gene expression quantification)
+  file_descriptor_limit:
+    type: integer
+    default: 16384
+    description: limit of the number of file descriptors that any one process may open (used for spaceranger)
+  spaceranger_r1_length:
+    type: integer
+    default: 28
+    description: Hard trim the input Read 1 to this length before analysis
+  spaceranger_r2_length:
+    type: integer
+    default: 91
+    description: Hard trim the input Read 2 to this length before analysis
+  group_name:
+    type: string
+    description: The main grouping variable name used for comparisons (e.g. disease, age).
+
+required:
+  - results_dir
+  - units
+  - metadata
+  - spaceranger_bin
+  - spaceranger_ref

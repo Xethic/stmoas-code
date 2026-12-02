@@ -1,0 +1,19 @@
+channels:
+ - bioconda
+ - stereopy
+ - fastai
+ - rapidsai
+ - nvidia
+ - conda-forge
+
+# Allows the usage of the GPU-based singleR package
+# https://stereopy.readthedocs.io/en/latest/Tutorials/SingleR.html
+dependencies:
+ - python=3.8
+ - stereopy::stereopy=1.1.0
+ - fastai
+ - cuda-toolkit=11.5
+ - rapids=22.12
+ - cuxfilter=22.12
+ - pip:
+  - cusingler==1.1.0
